@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Mon Quotidien</title>
+<meta name="claude:search" content="Application mobile de gestion du quotidien : liste de tâches du jour, suivi d'habitudes avec séries, notes rapides et suivi des dépenses. Interface sobre en vert, pensée pour le téléphone, avec barre d'onglets en bas. Aussi appelée to-do, habit tracker ou carnet de bord.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2f6f5e">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1f2a27;--mute:#79837f;--accent:#2f6f5e;--soft:#e3efe9;--line:#e6e4dd;--danger:#c0504d}
+@media(prefers-color-scheme:dark){:root{--bg:#141a18;--card:#1d2523;--ink:#e8eeeb;--mute:#8a9792;--accent:#5bb89e;--soft:#223830;--line:#2c3633}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 system-ui,-apple-system,sans-serif;min-height:100vh;padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+header{padding:calc(20px + env(safe-area-inset-top)) 20px 8px}
+header small{color:var(--mute);text-transform:capitalize}
+h1{margin:2px 0 0;font-size:26px}
+main{padding:8px 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px;margin-bottom:12px}
+.row{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border-bottom:0}
+.row .t{flex:1;min-width:0;word-break:break-word}
+.done .t{text-decoration:line-through;color:var(--mute)}
+.chk{width:26px;height:26px;border-radius:50%;border:2px solid var(--accent);background:none;flex:none;color:#fff;font-size:15px;padding:0}
+.done .chk,.chk.on{background:var(--accent)}
+.x{background:none;border:0;color:var(--mute);font-size:20px;padding:4px 8px}
+.add{display:flex;gap:8px;margin-bottom:12px}
+input,textarea,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;width:100%}
+.add button,.btn{background:var(--accent);color:#fff;border:0;border-radius:12px;padding:0 18px;font:inherit;font-weight:600}
+.btn{padding:12px 18px}
+.empty{color:var(--mute);text-align:center;padding:28px 0}
+.streak{color:var(--accent);font-weight:700;font-size:14px}
+.prog{height:8px;background:var(--soft);border-radius:8px;margin:6px 0 14px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--accent);transition:width .3s}
+.note{padding:12px 0;border-bottom:1px solid var(--line)}
+.note:last-child{border:0}
+.note p{margin:0 0 4px;white-space:pre-wrap;word-break:break-word}
+.note small{color:var(--mute)}
+.sum{display:flex;justify-content:space-between;align-items:baseline;padding:14px 0 6px}
+.sum b{font-size:28px}
+.neg{color:var(--danger)}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;background:none;border:0;padding:10px 0 8px;color:var(--mute);font:inherit;font-size:12px}
+nav button span{display:block;font-size:22px}
+nav button.on{color:var(--accent);font-weight:700}
+</style>
+</head>
+<body>
+<header><small id="date"></small><h1 id="title"></h1></header>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+const TABS=[['tasks','✅','Tâches'],['habits','🔥','Habitudes'],['notes','📝','Notes'],['money','💶','Dépenses']];
+const todayKey=(d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+let S={tasks:[],habits:[],notes:[],money:[]};
+try{S=Object.assign(S,JSON.parse(localStorage.getItem('quotidien')||'{}'))}catch(e){}
+const save=()=>{try{localStorage.setItem('quotidien',JSON.stringify(S))}catch(e){}};
+let tab=(location.hash||'#tasks').slice(1);if(!TABS.some(t=>t[0]===tab))tab='tasks';
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const $=id=>document.getElementById(id);
+const eur=n=>n.toLocaleString('fr-FR',{style:'currency',currency:'EUR'});
+
+function streak(h){let n=0,d=new Date();if(!h.days.includes(todayKey(d)))d.setDate(d.getDate()-1);
+  while(h.days.includes(todayKey(d))){n++;d.setDate(d.getDate()-1)}return n}
+
+function view(){
+  $('date').textContent=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+  $('title').textContent=TABS.find(t=>t[0]===tab)[2];
+  $('nav').innerHTML=TABS.map(t=>`<button class="${t[0]===tab?'on':''}" data-tab="${t[0]}"><span>${t[1]}</span>${t[2]}</button>`).join('');
+  const a=$('app');
+  if(tab==='tasks'){
+    const open=S.tasks.filter(t=>!t.done),done=S.tasks.filter(t=>t.done);
+    const pct=S.tasks.length?Math.round(done.length/S.tasks.length*100):0;
+    a.innerHTML=`<form class="add" data-form="task"><input name="v" placeholder="Nouvelle tâche…" autocomplete="off"><button>＋</button></form>
+    ${S.tasks.length?`<div class="prog"><i style="width:${pct}%"></i></div>`:''}
+    <div class="card">${[...open,...done].map(t=>`<div class="row ${t.done?'done':''}"><button class="chk" data-act="tog" data-id="${t.id}">${t.done?'✓':''}</button><span class="t">${esc(t.text)}</span><button class="x" data-act="del" data-id="${t.id}">×</button></div>`).join('')||'<div class="empty">Rien à faire. Profitez-en ☀️</div>'}</div>
+    ${done.length?`<button class="btn" data-act="clear">Effacer les terminées</button>`:''}`;
+  }else if(tab==='habits'){
+    const k=todayKey(),n=S.habits.filter(h=>h.days.includes(k)).length;
+    a.innerHTML=`<form class="add" data-form="habit"><input name="v" placeholder="Nouvelle habitude (ex. Boire 2L d'eau)" autocomplete="off"><button>＋</button></form>
+    ${S.habits.length?`<div class="prog"><i style="width:${n/S.habits.length*100}%"></i></div>`:''}
+    <div class="card">${S.habits.map(h=>{const on=h.days.includes(k),s=streak(h);return `<div class="row"><button class="chk ${on?'on':''}" data-act="hab" data-id="${h.id}">${on?'✓':''}</button><span class="t">${esc(h.text)}</span>${s?`<span class="streak">🔥 ${s} j</span>`:''}<button class="x" data-act="del" data-id="${h.id}">×</button></div>`}).join('')||'<div class="empty">Ajoutez une habitude à suivre chaque jour.</div>'}</div>`;
+  }else if(tab==='notes'){
+    a.innerHTML=`<form data-form="note" style="margin-bottom:12px"><textarea name="v" rows="3" placeholder="Une idée, une liste de courses…"></textarea><button class="btn" style="margin-top:8px;width:100%">Ajouter la note</button></form>
+    <div class="card">${S.notes.map(n=>`<div class="note"><p>${esc(n.text)}</p><small>${new Date(n.at).toLocaleString('fr-FR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</small> <button class="x" data-act="del" data-id="${n.id}">×</button></div>`).join('')||'<div class="empty">Aucune note.</div>'}</div>`;
+  }else{
+    const m=todayKey().slice(0,7),mo=S.money.filter(e=>e.date.startsWith(m)),tot=mo.reduce((s,e)=>s+e.amount,0);
+    a.innerHTML=`<div class="card"><div class="sum"><span>Dépensé ce mois</span><b>${eur(tot)}</b></div></div>
+    <form class="add" data-form="money" style="flex-wrap:wrap"><input name="l" placeholder="Libellé" style="flex:2 1 120px" autocomplete="off"><input name="a" type="number" step="0.01" inputmode="decimal" placeholder="€" style="flex:1 1 80px"><button style="padding:12px 18px">＋</button></form>
+    <div class="card">${S.money.map(e=>`<div class="row"><span class="t">${esc(e.label)}<br><small style="color:var(--mute)">${new Date(e.date).toLocaleDateString('fr-FR',{day:'numeric',month:'short'})}</small></span><b>${eur(e.amount)}</b><button class="x" data-act="del" data-id="${e.id}">×</button></div>`).join('')||'<div class="empty">Aucune dépense.</div>'}</div>`;
+  }
+}
+const list=()=>tab==='tasks'?S.tasks:tab==='habits'?S.habits:tab==='notes'?S.notes:S.money;
+
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-tab],[data-act]');if(!t)return;
+  if(t.dataset.tab){tab=t.dataset.tab;location.hash=tab;view();return}
+  const id=t.dataset.id,act=t.dataset.act;
+  if(act==='tog'){const x=S.tasks.find(x=>x.id===id);x.done=!x.done}
+  else if(act==='hab'){const h=S.habits.find(x=>x.id===id),k=todayKey();h.days=h.days.includes(k)?h.days.filter(d=>d!==k):[...h.days,k]}
+  else if(act==='del'){const l=list();l.splice(l.findIndex(x=>x.id===id),1)}
+  else if(act==='clear'){S.tasks=S.tasks.filter(x=>!x.done)}
+  save();view();
+});
+document.addEventListener('submit',e=>{
+  e.preventDefault();const f=e.target,k=f.dataset.form,v=(f.v?f.v.value:'').trim();
+  if(k==='task'&&v)S.tasks.unshift({id:uid(),text:v,done:false});
+  else if(k==='habit'&&v)S.habits.push({id:uid(),text:v,days:[]});
+  else if(k==='note'&&v)S.notes.unshift({id:uid(),text:v,at:Date.now()});
+  else if(k==='money'){const a=parseFloat(f.a.value.replace(',','.'));if(!isNaN(a))S.money.unshift({id:uid(),label:f.l.value.trim()||'Dépense',amount:a,date:todayKey()})}
+  else return;
+  save();view();
+});
+window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h)){tab=h;view()}});
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+view();
+</script>
+</body>
+</html>
