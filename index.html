@@ -16,7 +16,8 @@
 html{color-scheme:light}
 body{margin:0;color:var(--ink);font:16px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;background:linear-gradient(170deg,#fff3ec 0%,#fdeef4 45%,#efeafb 100%) fixed;padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 .serif,h1,h2{font-family:"Playfair Display",Georgia,serif;font-style:italic;font-weight:500}
-header{padding:calc(18px + env(safe-area-inset-top)) 20px 4px}
+header{padding:calc(18px + env(safe-area-inset-top)) 20px 4px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.msg{font-size:14px;margin-top:10px;min-height:20px;color:#4a9d7a}
 header small{color:var(--mute);text-transform:capitalize}
 h1{margin:0;font-size:30px;line-height:1.15}
 h2{font-size:21px;margin:22px 4px 10px}
@@ -113,7 +114,7 @@ nav button.on span{filter:none}
 </style>
 </head>
 <body>
-<header><small id="date"></small><h1 id="title"></h1></header>
+<header><div><small id="date"></small><h1 id="title"></h1></div><button class="ico" data-act="backup" aria-label="Sauvegarde" style="margin-top:4px">💾</button></header>
 <div id="banners"></div>
 <main id="app"></main>
 <nav id="nav"></nav>
@@ -286,6 +287,7 @@ function vHome(){
  const intent=S.intent[m];
  return `
  <div class="vision"><img src="vision.jpg" alt="Vision board 2027 : Liberté"><button data-act="zoom">🔍 Agrandir</button></div>
+ ${(S.tasks.length+S.expenses.length+S.rdv.length>5&&(!S.lastBackup||Date.now()-S.lastBackup>14*864e5))?`<button class="banner" data-act="backup" style="width:calc(100% - 0px);margin:0 0 14px;border:0;text-align:left;font:inherit"><span style="font-size:26px">💾</span><div class="sp"><b>Pense à sauvegarder</b><div class="mute" style="color:#7a5a60">Pour ne jamais perdre tes données</div></div>›</button>`:''}
  <div class="card intent" data-act="intent" style="cursor:pointer"><div class="mute">✨ Mon intention de ${monthName(m).split(' ')[0]}</div><p class="serif">${intent?esc(intent):'Touche pour choisir ton intention du mois…'}</p></div>
  <div class="card"><div class="row"><div class="sp"><b class="serif" style="font-size:20px">${greet} ✨</b><div class="mute">Ton aujourd’hui en un coup d’œil</div></div></div>
   <div class="rings" style="margin-top:10px">
@@ -408,6 +410,7 @@ const ACT={
  tab(el){ui.tab=el.dataset.v;location.hash=ui.tab;scrollTo(0,0)},
  zoom(){const z=document.createElement('div');z.className='zoom';z.innerHTML='<img src="vision.jpg" alt="">';z.onclick=()=>z.remove();document.body.appendChild(z);return false},
  dismiss(el){const r=S.rdv.find(x=>x.id===el.dataset.id);if(r)r.dismissed=1},
+ backup(){backupSheet();return false},
  intent(){const m=mkey(new Date());sheet('Mon intention du mois',[{k:'v',type:'area',value:S.intent[m]||'',ph:'Ex. Je prends soin de moi chaque jour'}],v=>{S.intent[m]=v.v.trim()},{noFocus:1});return false},
  domOpen(el){
   const d=dom(el.dataset.id),td=today();
@@ -454,6 +457,42 @@ const ACT={
  bshift(el){ui.boff+=+el.dataset.v},
  stars(el){const k=periodOf().key;S.bilans[k]=S.bilans[k]||{};const v=+el.dataset.v;S.bilans[k].stars=S.bilans[k].stars===v?0:v}
 };
+function backupSheet(){
+ const json=()=>JSON.stringify(Object.assign({app:'quotidien',version:2,exportedAt:new Date().toISOString()},S),null,1);
+ const last=S.lastBackup?new Date(S.lastBackup).toLocaleDateString('fr-FR',{day:'numeric',month:'long',year:'numeric'}):'jamais';
+ const m=modal(`<h3 class="serif">💾 Sauvegarde</h3><p class="mute">Dernière sauvegarde : <b>${last}</b>.<br>Tes données vivent sur ce téléphone : sauvegarde-les de temps en temps, surtout avant de changer de téléphone ou de vider ton navigateur.</p>
+  <div class="btns" style="flex-direction:column"><button class="btn" data-b="dl">⬇️ Télécharger ma sauvegarde</button><button class="btn soft" data-b="copy">📋 Copier la sauvegarde</button></div>
+  <label style="margin-top:18px">♻️ Restaurer</label>
+  <input type="file" accept=".json,application/json" data-b="file">
+  <textarea rows="3" data-b="paste" placeholder="…ou colle ici le texte d’une sauvegarde" style="margin-top:8px"></textarea>
+  <button class="btn soft full" style="margin-top:8px" data-b="restore">Restaurer depuis le texte collé</button>
+  <div class="msg" data-b="msg"></div>`);
+ const msg=t=>{m.querySelector('[data-b=msg]').textContent=t};
+ const stamp=()=>{S.lastBackup=Date.now();save()};
+ const restore=txt=>{
+  try{
+   const d=JSON.parse(txt);
+   if(!d||typeof d!=='object'||!Array.isArray(d.tasks)||!Array.isArray(d.habits)||!Array.isArray(d.expenses))throw 0;
+   delete d.app;delete d.version;delete d.exportedAt;
+   S=Object.assign(fresh(),d);save();msg('✅ Sauvegarde restaurée !');setTimeout(()=>m.close(),900);
+  }catch(e){msg('⚠️ Ce texte n’est pas une sauvegarde valide.')}
+ };
+ m.addEventListener('click',async e=>{
+  const b=e.target.closest('button[data-b]');if(!b)return;
+  if(b.dataset.b==='dl'){
+   try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json()],{type:'application/json'}));a.download='quotidien-sauvegarde-'+today()+'.json';document.body.appendChild(a);a.click();a.remove();stamp();msg('✅ Fichier téléchargé (dossier Téléchargements).')}
+   catch(x){msg('Téléchargement impossible ici : utilise « Copier ».')}
+  }else if(b.dataset.b==='copy'){
+   try{await navigator.clipboard.writeText(json());stamp();msg('✅ Copié ! Colle-le dans une note ou un message à toi-même.')}
+   catch(x){msg('Copie impossible ici : utilise « Télécharger ».')}
+  }else if(b.dataset.b==='restore'){
+   const t=m.querySelector('[data-b=paste]').value.trim();t?restore(t):msg('Colle d’abord le texte de ta sauvegarde.');
+  }
+ });
+ m.querySelector('[data-b=file]').addEventListener('change',e=>{
+  const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>restore(String(r.result));r.readAsText(f);
+ });
+}
 function taskSheet(d,date){sheet('Nouvelle tâche',[{k:'text',label:'Quoi ?',ph:'Ex. Réviser le code de la route'},{k:'dom',type:'chips',label:'Univers',options:domChips(true),value:d||''},{k:'date',type:'date',label:'Pour le',value:date||today()}],v=>{if(!v.text.trim())return false;S.tasks.push({id:uid(),text:v.text.trim(),date:v.date||today(),dom:v.dom,done:false})})}
 function rdvSheet(r,date,d){
  sheet(r?'Modifier le rendez-vous':'Nouveau rendez-vous',[
