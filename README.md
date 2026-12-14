@@ -6,6 +6,7 @@ Appli web (un seul fichier `index.html`, sans dépendance) inspirée d'un planif
 - planning de la semaine ajusté au budget, avec échange d'un repas en un clic
 - fiches recettes (portions ajustables, coût, instructions)
 - liste de courses groupée par rayon, cochable, avec total
+- prix : saisie manuelle (touche un prix dans la liste) > prix réels Open Prices (actualisés au lancement, puis toutes les semaines) > estimation
 - données sauvegardées dans le navigateur (localStorage)
 
 Ouvrir `index.html` dans un navigateur (idéalement en affichage mobile/tablette).

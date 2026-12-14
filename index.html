@@ -107,7 +107,7 @@ nav button.on{color:var(--o2);font-weight:700}
 .it.done{opacity:.5;text-decoration:line-through}
 .it.done .ck{background:var(--ok);border-color:var(--ok)}
 .it .q{flex:1}.it .q small{display:block;color:var(--mu);font-size:11px}
-.it .p{color:var(--mu);font-size:13px}
+.it .p{color:var(--mu);font-size:13px}.pbtn{background:#fff3e4;border-radius:10px;padding:6px 9px;color:var(--tx);font-weight:600}.legend{font-size:11px;color:var(--mu);text-align:center;margin-top:16px;line-height:1.6}
 .sheet{position:fixed;inset:0;background:rgba(40,25,10,.45);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet>div{width:100%;max-width:480px;background:var(--bg);border-radius:24px 24px 0 0;padding:18px;max-height:80vh;overflow:auto}
 .toast{position:fixed;bottom:90px;left:50%;transform:translateX(-50%);background:#2b2118;color:#fff;padding:10px 18px;border-radius:99px;font-size:13px;z-index:30}
@@ -160,7 +160,7 @@ const DAYS=["DIM","LUN","MAR","MER","JEU","VEN","SAM"];
 
 /* ============ ÉTAT ============ */
 const KEY="menumalin.v1";
-const def={done:false,step:0,store:0,people:2,meals:["dej","din"],wishes:["tous"],budget:70,excl:[],time:45,equip:["plaques","four","micro"],plan:null,checked:{},tab:"home",rid:null,cooked:{}};
+const def={done:false,step:0,store:0,people:2,meals:["dej","din"],wishes:["tous"],budget:70,excl:[],time:45,equip:["plaques","four","micro"],plan:null,checked:{},prices:{},op:{},opAt:0,opMsg:"",tab:"home",rid:null,cooked:{}};
 let S=Object.assign({},def,JSON.parse(localStorage.getItem(KEY)||"{}"));
 const save=()=>localStorage.setItem(KEY,JSON.stringify(S));
 const $=document.getElementById("app");
@@ -171,7 +171,54 @@ const sf=()=>STORES[S.store][2];
 function eligible(slot){
   return RECIPES.filter(r=>r.meals.includes(slot)&&r.t<=S.time&&!r.ex.some(x=>S.excl.includes(x))&&r.eq.every(q=>S.equip.includes(q)));
 }
-const rcost=r=>r.ing.reduce((s,i)=>s+i[3],0)*S.people*sf();
+/* --- prix : saisie manuelle > Open Prices > estimation --- */
+const OPCAT={"Flocons d'avoine":"en:oat-flakes","Lait":"en:milks","Farine":"en:wheat-flours","Sucre":"en:sugars","Orzo":"en:pastas","Pâtes":"en:pastas","Spaghetti":"en:spaghetti","Riz":"en:rices","Filet de poulet":"en:chicken-breasts","Poulet haché":"en:minced-chicken","Bœuf haché":"en:ground-beef","Lentilles corail":"en:lentils","Pois chiches":"en:chickpeas","Haricots rouges":"en:red-kidney-beans","Maïs":"en:sweet-corn","Tomates concassées":"en:chopped-tomatoes","Fromage râpé":"en:grated-cheeses","Parmesan":"en:parmesan","Mozzarella":"en:mozzarella","Feta":"en:fetas","Pomme de terre":"en:potatoes","Brocoli":"en:broccoli","Épinards frais":"en:spinach","Crème légère":"en:creams","Lait de coco":"en:coconut-milks","Tofu ferme":"en:tofu","Champignons":"en:mushrooms","Granola":"en:granolas"};
+const pkey=i=>i[0]+"|"+i[2];
+function priceOf(i){ // prix pour 1 portion + source (m = saisi, o = Open Prices, e = estimé)
+  const m=S.prices[pkey(i)];
+  if(m>0)return{p:m*i[1],src:"m"};
+  const o=S.op[i[0]];
+  if(o>0&&(i[2]==="g"||i[2]==="ml"))return{p:o/1000*i[1],src:"o"};
+  return{p:i[3]*sf(),src:"e"};
+}
+const mark=s=>s==="m"?"✎":s==="o"?"●":"~";
+const rcost=r=>r.ing.reduce((s,i)=>s+priceOf(i).p,0)*S.people;
+const median=a=>{a=a.slice().sort((x,y)=>x-y);const h=a.length>>1;return a.length%2?a[h]:(a[h-1]+a[h])/2};
+async function fetchCat(tag){
+  const ctl=new AbortController(),to=setTimeout(()=>ctl.abort(),9000);
+  try{
+    const r=await fetch("https://prices.openfoodfacts.org/api/v1/prices?category_tag="+encodeURIComponent(tag)+"&currency=EUR&size=50&order_by=-date",{signal:ctl.signal});
+    if(!r.ok)return null;
+    const d=await r.json(),v=[];
+    (d.items||[]).forEach(it=>{
+      let x=null;
+      if(it.price_per==="KILOGRAM"||it.price_per==="LITER")x=it.price;
+      else{const q=it.product&&+it.product.product_quantity;if(q>0)x=it.price/q*1000}
+      if(x>.2&&x<150)v.push(x);
+    });
+    return v.length>=3?median(v):null;
+  }catch(e){return null}finally{clearTimeout(to)}
+}
+let syncing=false;
+async function syncPrices(silent){
+  if(syncing)return;syncing=true;
+  if(!silent){S.opMsg="Recherche des prix…";render()}
+  const names=Object.keys(OPCAT);let ok=0,i=0;
+  const worker=async()=>{while(i<names.length){const n=names[i++];const v=await fetchCat(OPCAT[n]);if(v){S.op[n]=Math.round(v*100)/100;ok++}}};
+  await Promise.all([worker(),worker(),worker(),worker()]);
+  syncing=false;
+  if(ok){S.opAt=Date.now();S.opMsg=ok+" prix réels trouvés sur Open Prices"}
+  else S.opMsg="Open Prices injoignable ou sans données : estimations conservées";
+  if(S.plan&&S.plan.length||!silent){render();if(!silent)toast(S.opMsg)}else save();
+}
+function setPrice(k,q){
+  const cur=S.prices[k]?eur(S.prices[k]*q):"";
+  const v=prompt("Prix payé pour "+fq(q,k.split("|")[1])+" de "+k.split("|")[0]+" (en €).\nLaisse vide pour revenir au prix automatique.",cur.replace(" €","").replace(",","."));
+  if(v===null)return;
+  const n=parseFloat(v.replace(",","."));
+  if(n>0)S.prices[k]=n/q;else delete S.prices[k];
+  render();
+}
 function score(r){return 1+r.tags.filter(t=>S.wishes.includes(t)).length*2}
 function pick(slot,used,avoid){
   let c=eligible(slot).filter(r=>r.id!==avoid);
@@ -205,8 +252,9 @@ function shopping(){
   const map={};
   S.plan.forEach(d=>d.meals.forEach(m=>BYID[m.id].ing.forEach(i=>{
     const k=i[0]+"|"+i[2];
-    const o=map[k]||(map[k]={n:i[0],u:i[2],q:0,p:0,a:i[4],k});
-    o.q+=i[1]*S.people;o.p+=i[3]*S.people*sf();
+    const pr=priceOf(i);
+    const o=map[k]||(map[k]={n:i[0],u:i[2],q:0,p:0,a:i[4],k,src:pr.src});
+    o.q+=i[1]*S.people;o.p+=pr.p*S.people;
   })));
   return Object.values(map);
 }
@@ -277,7 +325,7 @@ function recipe(){
   <div class="rbody"><h1>${r.n}</h1><div>${r.tags.map(t=>`<span class="tag">${(WISHES.find(w=>w[0]===t)||[0,0,t])[2]}</span>`).join("")}</div>
   <div class="facts"><div class="fact"><b>${r.t} min</b>Durée</div><div class="fact"><b>${eur(c)}</b>Coût total</div><div class="fact"><b>${eur(c/S.people)}</b>Par portion</div></div>
   <div class="sec"><h2>Ingrédients</h2><div class="sm"><button onclick="S.people=Math.max(1,S.people-1);render()">−</button><b>${S.people} pers.</b><button onclick="S.people=Math.min(10,S.people+1);render()">+</button></div></div>
-  ${r.ing.map(i=>`<div class="ing"><span>${i[0]}</span><span>${fq(i[1]*S.people,i[2])} · ${eur(i[3]*S.people*sf())}</span></div>`).join("")}
+  ${r.ing.map(i=>`<div class="ing"><span>${i[0]}</span><span>${fq(i[1]*S.people,i[2])} · ${mark(priceOf(i).src)} ${eur(priceOf(i).p*S.people)}</span></div>`).join("")}
   <div class="sec" style="margin-top:22px"><h2>Instructions</h2></div>
   ${r.steps.map((s,i)=>`<div class="step"><i>${i+1}</i><span>${s}</span></div>`).join("")}
   <button class="btn ${S.cooked[r.id]?"ghost":""}" style="margin-top:18px" onclick="S.cooked[S.rid]=!S.cooked[S.rid];render()">${S.cooked[r.id]?"✓ Cuisiné":"J'ai cuisiné cette recette"}</button></div>`;
@@ -287,10 +335,12 @@ function recipe(){
 function shop(){
   const items=shopping(),done=items.filter(i=>S.checked[i.k]).length,tot=items.reduce((s,i)=>s+i.p,0);
   const by={};items.forEach(i=>(by[i.a]=by[i.a]||[]).push(i));
-  return `<div class="hd"><div class="row"><span class="logo">🛒 Ma liste de courses</span><span>${done}/${items.length}</span></div><h1>${eur(tot)}</h1><small>Prévu pour ${STORES[S.store][0]}</small></div>
+  return `<div class="hd"><div class="row"><span class="logo">🛒 Ma liste de courses</span><span>${done}/${items.length}</span></div><h1>${eur(tot)}</h1><small>Prévu pour ${STORES[S.store][0]}</small><br><small>${S.opMsg||"Prix estimés — actualise pour obtenir les prix réels"}</small></div>
   <div class="main"><div class="pb" style="margin:6px 0 4px"><i style="width:${items.length?done/items.length*100:0}%"></i></div>
-  ${Object.keys(by).sort().map(a=>`<div class="aisle">${a}</div>${by[a].sort((x,y)=>x.n.localeCompare(y.n)).map(i=>`<div class="it ${S.checked[i.k]?"done":""}" onclick="S.checked['${i.k.replace(/'/g,"\\'")}']=!S.checked['${i.k.replace(/'/g,"\\'")}'];render()"><span class="ck">${S.checked[i.k]?"✓":""}</span><span class="q">${i.n}<small>${fq(i.q,i.u)}</small></span><span class="p">${eur(i.p)}</span></div>`).join("")}`).join("")}
-  <button class="btn ghost" style="margin-top:20px" onclick="S.checked={};render()">Tout décocher</button></div>`;
+  ${Object.keys(by).sort().map(a=>`<div class="aisle">${a}</div>${by[a].sort((x,y)=>x.n.localeCompare(y.n)).map(i=>`<div class="it ${S.checked[i.k]?"done":""}" onclick="S.checked['${i.k.replace(/'/g,"\\'")}']=!S.checked['${i.k.replace(/'/g,"\\'")}'];render()"><span class="ck">${S.checked[i.k]?"✓":""}</span><span class="q">${i.n}<small>${fq(i.q,i.u)}</small></span><button class="p pbtn" onclick="event.stopPropagation();setPrice('${i.k.replace(/'/g,"\\'")}',${i.q})">${mark(i.src)} ${eur(i.p)}</button></div>`).join("")}`).join("")}
+  <p class="legend">● prix réel Open Prices · ✎ prix saisi par toi · ~ estimation<br>Touche un prix pour saisir le tien.</p>
+  <button class="btn" style="margin-top:14px" onclick="syncPrices()">↻ Actualiser les prix (Open Prices)</button>
+  <button class="btn ghost" style="margin-top:10px" onclick="S.checked={};render()">Tout décocher</button></div>`;
 }
 
 /* --- profil --- */
@@ -303,10 +353,14 @@ function profile(){
    <label>Repas</label><div class="v" style="font-size:18px">${S.meals.map(m=>MN[m]).join(", ")}</div>
    <label>Temps max</label><div class="v" style="font-size:18px">${S.time} min</div>
    <label>Exclus</label><div class="v" style="font-size:16px;margin:0">${S.excl.map(e=>EXCL.find(x=>x[0]===e)[2]).join(", ")||"Aucun"}</div></div>
-  <button class="btn" onclick="S.done=false;S.step=0;render()">Modifier mes préférences</button>
+  <div class="stat" style="margin-bottom:12px"><label>Prix</label><div class="v" style="font-size:15px">${Object.keys(S.op).length} réels (Open Prices) · ${Object.keys(S.prices).length} saisis</div><small style="color:var(--mu)">${S.opMsg||"Pas encore actualisés"}</small>
+  ${Object.keys(S.prices).length?'<br><button class="link" onclick="if(confirm(\'Effacer tes prix saisis ?\')){S.prices={};render()}">Effacer mes prix saisis</button>':""}</div>
+  <button class="btn" style="margin-bottom:10px" onclick="syncPrices()">↻ Actualiser les prix</button>
+  <button class="btn ghost" onclick="S.done=false;S.step=0;render()">Modifier mes préférences</button>
   <button class="btn ghost" style="margin-top:10px" onclick="if(confirm('Tout réinitialiser ?')){localStorage.removeItem(KEY);location.reload()}">Réinitialiser l'appli</button></div>`;
 }
 render();
+if(S.done&&Date.now()-S.opAt>6048e5)syncPrices(true);
 </script>
 </body>
 </html>
